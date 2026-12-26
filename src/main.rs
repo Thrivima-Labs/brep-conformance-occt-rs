@@ -10,28 +10,35 @@ use std::sync::Arc;
 
 use brep_protocol::model::{Frame, PathSeg, Primitive, Side, Spline, Vec3};
 use brep_protocol::profile::{Profile, Seg};
-use brep_protocol::{Display, DisplayEdge, DisplayFace, Kernel, Mesh, Projection, Refusal, serve};
+use brep_protocol::{
+    Display, DisplayEdge, DisplayFace, Kernel, Meeting, Mesh, Projection, Refusal, serve,
+};
 
 use occt_bnd::{BndBox, brep_bnd_lib};
+use occt_bop::interference::{boundary_normals, solid_interference};
 use occt_bop::{Common, Cut, Defeaturing, Fuse, SectionApi, SplitterApi};
 use occt_brepbuilder::{MakeEdge, MakeFace, MakeSolid, MakeVertex, MakeWire};
 use occt_brepbuilder2::brep_lib::curves::build_curve3d;
-use occt_brepbuilder2::brep_lib::regularity::orient_closed_solid;
+use occt_brepbuilder2::brep_lib::regularity::{SLProps, orient_closed_solid};
 use occt_brepbuilder2::gcpnts::QuasiUniformDeflection;
 use occt_brepbuilder2::modifier::Transform;
 use occt_brepfill::api::{MakePipe, MakePipeShell, ThruSections};
 use occt_check::Analyzer;
-use occt_classify::brep_class3d::SolidClassifier;
+use occt_classify::brep_class3d::{ShapeIntersector, SolidClassifier};
 use occt_extrema2::brep_extrema::DistShapeShape;
 use occt_extrema2::gen_ext_ps::{ExtAlgo, ExtFlag};
-use occt_fillet::{BlendSection, MakeChamfer, MakeFillet};
+use occt_fillet::{
+    BlendSection, MakeChamfer, MakeFillet, fillet_faces, fillet_g2, fillet_setback,
+    fillet_setback_g2, full_round,
+};
 use occt_geom::geom2d::{Curve2d, GeomCurve2d, Line2d};
 use occt_geom::{
     BSplineCurve, BezierCurve, Circle, Curve, CylindricalSurface, GeomCurve, GeomSurface, Plane,
     Surface,
 };
 use occt_gp::{
-    Ax1, Ax2, Ax2d, Ax3, Dir, Dir2d, GTrsf, Mat, Pln, Pnt, Pnt2d, Trsf, Vec3 as GpVec, XYZ, elclib,
+    Ax1, Ax2, Ax2d, Ax3, Dir, Dir2d, GTrsf, Lin, Mat, Pln, Pnt, Pnt2d, Trsf, Vec3 as GpVec, XYZ,
+    elclib,
 };
 use occt_gprop::{GProps, brep_gprop};
 use occt_hlr::hlralgo::Projector;
@@ -39,10 +46,13 @@ use occt_hlr::hlrbrep::{HlrAlgo, HlrEdge2d, HlrEdge2dKind, HlrToShape};
 use occt_io::{read_step, write_step};
 use occt_mesh::cslib;
 use occt_mesh::{IncrementalMesh, Triangulation};
-use occt_offset::{DraftAngle, JoinType, MakeOffset, MakeOffsetShape, MakeThickSolid, OffsetMode};
+use occt_offset::{
+    DraftAngle, JoinType, MakeOffset, MakeOffsetShape, MakeThickSolid, MoveFaces, OffsetMode,
+};
 use occt_prim::api::{MakeBox, MakeOneAxis};
 use occt_prim::prism::MakePrism;
 use occt_prim::revol::MakeRevol;
+use occt_prim::slab::MakeSlab;
 use occt_projapprox::brep_convert::gtransform;
 use occt_sewing::Sewing;
 use occt_shapeanalysis::shape_analysis::ShapeAnalysisSurface;
@@ -50,7 +60,7 @@ use occt_topo::brep::tool as bt;
 use occt_topo::top_exp;
 use occt_topo::{Builder, Edge, Explorer, Face, Orientation, Shape, ShapeEnum, Shell, State, Wire};
 
-const KERNEL_VERSION: &str = "0.1.0+10810e4";
+const KERNEL_VERSION: &str = "0.1.0+4745494";
 const TOL: f64 = 1e-7;
 const PICK_TOL: f64 = 1e-6; // 10 * ε per contract
 
@@ -221,7 +231,24 @@ fn loop_wire(lp: &[Seg], plane: &SketchPlane) -> Result<Wire, Refusal> {
                 };
                 let ax = Ax2::new(plane.at(*center), n, dir(plane.x)?).map_err(fail)?;
                 let circ = Arc::new(Curve::Circle(Circle::new(ax, *radius).map_err(fail)?));
-                if sweep.abs() >= TAU - 1e-12 {
+                if sweep.abs() > TAU + 1e-12 {
+                    // Translate an arc sweeping past a full turn into consecutive pieces so the
+                    // overlapping arc geometry is preserved faithfully for the kernel.
+                    let mut rem = sweep.abs();
+                    let mut u = if *sweep > 0.0 { *start } else { -(*start) };
+                    while rem > 1e-12 {
+                        let step = rem.min(PI);
+                        let piece = MakeEdge::curve_params(&circ, u, u + step)
+                            .map_err(fail)?
+                            .edge()
+                            .map_err(fail)?
+                            .clone();
+                        edges.push(piece);
+                        u += step;
+                        rem -= step;
+                    }
+                    continue;
+                } else if sweep.abs() >= TAU - 1e-12 {
                     MakeEdge::curve(&circ)
                         .map_err(fail)?
                         .edge()
@@ -261,12 +288,11 @@ fn profile_face(profile: &Profile, o: Vec3, x: Vec3, y: Vec3) -> Result<Face, Re
     let ax3 = Ax3::new(pnt(o), normal, dir(x)?).map_err(fail)?;
     let surf = Arc::new(Surface::Plane(Plane::new(ax3)));
     let outer = loop_wire(&profile.loops[0], &plane)?;
-    let mut mf = MakeFace::surface_wire(&surf, &outer, true).map_err(fail)?;
+    let mut holes = Vec::with_capacity(profile.loops.len() - 1);
     for hole in &profile.loops[1..] {
-        let hw = loop_wire(hole, &plane)?;
-        mf.add(&hw).map_err(fail)?;
+        holes.push(loop_wire(hole, &plane)?);
     }
-    Ok(mf.face_result().map_err(fail)?.clone())
+    MakeFace::planar_profile(&surf, &outer, &holes).map_err(fail)
 }
 
 fn make_screw(f: &Frame, profile: &Profile, rise: f64, angle: f64) -> Result<Shape, Refusal> {
@@ -301,6 +327,7 @@ fn make_screw(f: &Frame, profile: &Profile, rise: f64, angle: f64) -> Result<Sha
     )?;
     let mut pipe = MakePipeShell::new(&spine);
     pipe.set_mode_binormal(&dir(f.z)?).map_err(fail)?;
+    pipe.set_tolerance(TOL, TOL, 1e-6);
     let first_v = top_exp::first_vertex(&edge, true);
     pipe.add_at(&prof_wire.into_shape(), &first_v, false, false)
         .map_err(fail)?;
@@ -373,11 +400,6 @@ fn make_sweep_path(
     path: &brep_protocol::path::PathCurve,
     twist: f64,
 ) -> Result<Shape, Refusal> {
-    if twist != 0.0 {
-        return Err(Refusal::unsupported(
-            "a twisted sweep: MakePipeShell has no twist law",
-        ));
-    }
     let poles: Vec<Pnt> = path
         .ctrl
         .iter()
@@ -404,7 +426,7 @@ fn make_sweep_path(
         .map_err(fail)?
         .clone();
     let mut pipe = MakePipeShell::new(&spine);
-    pipe.set_discrete_mode().map_err(fail)?;
+    pipe.set_rotation_minimizing_twist(twist).map_err(fail)?;
     pipe.set_tolerance(TOL, TOL, 1e-6);
     let prof_wire = loop_wire(
         one_loop(profile)?,
@@ -799,6 +821,7 @@ impl Kernel for OcctRs {
             "loft_through",
             "sweep",
             "sweep_path",
+            "slab",
             "union",
             "intersection",
             "difference",
@@ -808,12 +831,18 @@ impl Kernel for OcctRs {
             "fillet_radii",
             "fillet_variable",
             "fillet_conic",
+            "fillet_g2",
+            "fillet_setback",
+            "fillet_setback_g2",
+            "fillet_faces",
+            "full_round",
             "chamfer",
             "chamfer_two",
             "chamfer_distances",
             "offset",
             "offset_faces",
             "delete_faces",
+            "move_faces",
             "thicken",
             "shell",
             "draft",
@@ -825,16 +854,19 @@ impl Kernel for OcctRs {
             "classify",
             "closest",
             "normal",
+            "curvature",
             "check",
             "centroid",
             "inertia",
             "distance",
+            "interference",
             "section",
             "project",
             "bounding_box",
             "split",
             "mesh",
             "display",
+            "raycast",
             "transform",
             "affine",
         ]
@@ -869,7 +901,8 @@ impl Kernel for OcctRs {
                 frame,
                 major,
                 minor,
-            } => Ok(MakeOneAxis::torus_axes(axes(frame)?, *major, *minor)
+            } => Ok(MakeOneAxis::ring_torus_axes(axes(frame)?, *major, *minor)
+                .map_err(|e| Refusal::invalid(e.to_string()))?
                 .solid()
                 .map_err(fail)?
                 .into_shape()),
@@ -956,7 +989,24 @@ impl Kernel for OcctRs {
                 }
                 Ok(loft.shape().clone())
             }
-            Primitive::Slab { .. } => Err(Refusal::unsupported("slab is not supported")),
+            Primitive::Slab {
+                frame,
+                size,
+                knots_u,
+                knots_v,
+                heights,
+            } => Ok(MakeSlab::from_axes(
+                axes(frame)?,
+                size[0],
+                size[1],
+                knots_u.clone(),
+                knots_v.clone(),
+                heights.clone(),
+            )
+            .map_err(|e| Refusal::invalid(e.to_string()))?
+            .solid()
+            .map_err(fail)?
+            .into_shape()),
         }
     }
 
@@ -1112,7 +1162,20 @@ impl Kernel for OcctRs {
         d.value().map_err(fail)
     }
 
+    fn interference(&mut self, a: &Shape, b: &Shape) -> Result<Meeting, Refusal> {
+        let m = solid_interference(a, b).map_err(fail)?;
+        Ok(Meeting {
+            volume: m.volume,
+            gap: m.gap,
+        })
+    }
+
     fn normal(&mut self, s: &Shape, points: &[Vec3]) -> Result<Vec<Option<Vec3>>, Refusal> {
+        let pts: Vec<Pnt> = points.iter().map(|&p| pnt(p)).collect();
+        boundary_normals(s, &pts, PICK_TOL).map_err(fail)
+    }
+
+    fn curvature(&mut self, s: &Shape, points: &[Vec3]) -> Result<Vec<Option<[f64; 2]>>, Refusal> {
         let mut out = Vec::with_capacity(points.len());
         for &p in points {
             let v = MakeVertex::new(&pnt(p)).into_shape();
@@ -1132,10 +1195,6 @@ impl Kernel for OcctRs {
                 out.push(None);
                 continue;
             };
-            if nearest > PICK_TOL {
-                out.push(None);
-                continue;
-            }
             let mut near: Vec<&Face> = Vec::new();
             for (d, f) in &entries {
                 if *d <= nearest + PICK_TOL
@@ -1154,13 +1213,57 @@ impl Kernel for OcctRs {
                 out.push(None);
                 continue;
             };
-            let pt_local = match loc.transformation().inverted() {
+            let tr = loc.transformation();
+            let pt_local = match tr.inverted() {
                 Ok(inv) => pnt(p).transformed(&inv),
                 Err(_) => pnt(p),
             };
-            let mut sas = ShapeAnalysisSurface::new(surf);
+            let mut sas = ShapeAnalysisSurface::new(surf.clone());
             let uv = sas.value_of_uv(pt_local, 1e-9);
-            out.push(face_outward_normal(face, uv));
+            let Ok(props) = SLProps::new(&surf, uv.x(), uv.y(), 2, 1e-9) else {
+                out.push(None);
+                continue;
+            };
+            let (Some(kmin), Some(kmax)) = (props.min_curvature(), props.max_curvature()) else {
+                out.push(None);
+                continue;
+            };
+            let scale = tr.scale_factor().abs();
+            let inv_scale = if scale > 1e-15 { 1.0 / scale } else { 1.0 };
+            let flip = (face.orientation() == Orientation::Reversed) ^ tr.is_negative();
+            let sign = if flip { -1.0 } else { 1.0 };
+            let mut low = -sign * kmax * inv_scale;
+            let mut high = -sign * kmin * inv_scale;
+            if high < low {
+                std::mem::swap(&mut low, &mut high);
+            }
+            out.push(Some([high, low]));
+        }
+        Ok(out)
+    }
+
+    fn raycast(&mut self, s: &Shape, origin: Vec3, direction: Vec3) -> Result<Vec<f64>, Refusal> {
+        if !has_solid(s) {
+            return Ok(Vec::new());
+        }
+        let mut hits = ShapeIntersector::new();
+        hits.load(s, TOL).map_err(fail)?;
+        hits.perform(&Lin::new(Ax1::new(pnt(origin), dir(direction)?)), 0.0, 1e9)
+            .map_err(fail)?;
+        Ok((1..=hits.nb_pnt()).map(|i| hits.w_parameter(i)).collect())
+    }
+
+    fn raycasts(&mut self, s: &Shape, rays: &[(Vec3, Vec3)]) -> Result<Vec<Vec<f64>>, Refusal> {
+        if !has_solid(s) {
+            return Ok(vec![Vec::new(); rays.len()]);
+        }
+        let mut hits = ShapeIntersector::new();
+        hits.load(s, TOL).map_err(fail)?;
+        let mut out = Vec::with_capacity(rays.len());
+        for &(origin, direction) in rays {
+            hits.perform(&Lin::new(Ax1::new(pnt(origin), dir(direction)?)), 0.0, 1e9)
+                .map_err(fail)?;
+            out.push((1..=hits.nb_pnt()).map(|i| hits.w_parameter(i)).collect());
         }
         Ok(out)
     }
@@ -1252,6 +1355,61 @@ impl Kernel for OcctRs {
         Ok(algo.shape().map_err(fail)?.clone())
     }
 
+    fn fillet_g2(
+        &mut self,
+        s: &Shape,
+        edges: &[Vec3],
+        offset: f64,
+        center: f64,
+    ) -> Result<Shape, Refusal> {
+        let found = edges_at(s, edges)?;
+        fillet_g2(s, &found, offset, center).map_err(fail)
+    }
+
+    fn fillet_setback(
+        &mut self,
+        s: &Shape,
+        edges: &[Vec3],
+        radius: f64,
+        setback: f64,
+    ) -> Result<Shape, Refusal> {
+        let found = edges_at(s, edges)?;
+        fillet_setback(s, &found, radius, setback).map_err(fail)
+    }
+
+    fn fillet_setback_g2(
+        &mut self,
+        s: &Shape,
+        edges: &[Vec3],
+        radius: f64,
+        setback: f64,
+    ) -> Result<Shape, Refusal> {
+        let found = edges_at(s, edges)?;
+        fillet_setback_g2(s, &found, radius, setback).map_err(fail)
+    }
+
+    fn fillet_faces(
+        &mut self,
+        s: &Shape,
+        face_a: Vec3,
+        face_b: Vec3,
+        radius: f64,
+    ) -> Result<Shape, Refusal> {
+        let found = faces_at(s, &[face_a, face_b])?;
+        fillet_faces(s, &found[0], &found[1], radius).map_err(fail)
+    }
+
+    fn full_round(
+        &mut self,
+        s: &Shape,
+        side_a: Vec3,
+        middle: Vec3,
+        side_b: Vec3,
+    ) -> Result<Shape, Refusal> {
+        let found = faces_at(s, &[side_a, middle, side_b])?;
+        full_round(s, &found[0], &found[1], &found[2]).map_err(fail)
+    }
+
     fn chamfer(&mut self, s: &Shape, edges: &[Vec3], distance: f64) -> Result<Shape, Refusal> {
         let found = edges_at(s, edges)?;
         let mut algo = MakeChamfer::new(s.clone());
@@ -1316,15 +1474,18 @@ impl Kernel for OcctRs {
         }
         let mut algo = ThruSections::new(true, false, TOL);
         for (prof, &h) in profiles.iter().zip(heights) {
-            let w = loop_wire(
-                one_loop(prof)?,
-                &SketchPlane {
-                    o: along(frame.origin, frame.z, h),
-                    x: frame.x,
-                    y: frame.y,
-                },
-            )?;
-            algo.add_wire(&w);
+            let plane = SketchPlane {
+                o: along(frame.origin, frame.z, h),
+                x: frame.x,
+                y: frame.y,
+            };
+            if prof.loops.len() == 1 {
+                algo.add_wire(&loop_wire(&prof.loops[0], &plane)?);
+            } else {
+                let wires: Result<Vec<Wire>, Refusal> =
+                    prof.loops.iter().map(|lp| loop_wire(lp, &plane)).collect();
+                algo.add_section_wires(&wires?);
+            }
         }
         algo.build().map_err(fail)?;
         if !algo.is_done() {
@@ -1391,31 +1552,33 @@ impl Kernel for OcctRs {
         Ok(algo.shape().clone())
     }
 
+    fn move_faces(
+        &mut self,
+        s: &Shape,
+        faces: &[Vec3],
+        matrix: [[f64; 4]; 3],
+    ) -> Result<Shape, Refusal> {
+        let found = faces_at(s, faces)?;
+        let mut algo = MoveFaces::new(s, &found, matrix, TOL);
+        algo.build();
+        if !algo.is_done() {
+            return Err(if algo.is_invalid_input() {
+                Refusal::invalid(algo.error_message().to_string())
+            } else {
+                Refusal::failed(format!("move_faces failed: {}", algo.error_message()))
+            });
+        }
+        Ok(algo.shape().clone())
+    }
+
     fn thicken(&mut self, s: &Shape, faces: &[Vec3], thickness: f64) -> Result<Shape, Refusal> {
         let found = faces_at(s, faces)?;
-        if found.len() != 1 {
-            return Err(Refusal::unsupported(format!(
-                "thickening {} faces in one call is not supported",
-                found.len()
-            )));
-        }
-        let mut algo = MakeOffset::new();
-        algo.initialize(
-            found[0].as_shape(),
-            thickness,
-            TOL,
-            OffsetMode::Skin,
-            false,
-            false,
-            JoinType::Arc,
-            true,
-            false,
-        );
-        algo.make_offset_shape();
+        let mut algo = MakeThickSolid::new();
+        algo.make_thick_solid_faces(&found, thickness, TOL, JoinType::Intersection);
         if !algo.is_done() {
             return Err(Refusal::failed(format!(
                 "thicken failed: {:?}",
-                algo.error()
+                algo.make_offset().error()
             )));
         }
         Ok(algo.shape().clone())
@@ -1541,7 +1704,7 @@ impl Kernel for OcctRs {
 
     fn bounding_box(&mut self, s: &Shape) -> Result<[Vec3; 2], Refusal> {
         let mut b = BndBox::new();
-        brep_bnd_lib::add(s, &mut b, false).map_err(fail)?;
+        brep_bnd_lib::add_optimal(s, &mut b, false, false).map_err(fail)?;
         let (xmin, ymin, zmin, xmax, ymax, zmax) = b.get().map_err(fail)?;
         Ok([[xmin, ymin, zmin], [xmax, ymax, zmax]])
     }
