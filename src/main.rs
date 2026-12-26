@@ -60,7 +60,7 @@ use occt_topo::brep::tool as bt;
 use occt_topo::top_exp;
 use occt_topo::{Builder, Edge, Explorer, Face, Orientation, Shape, ShapeEnum, Shell, State, Wire};
 
-const KERNEL_VERSION: &str = "0.1.0+4745494";
+const KERNEL_VERSION: &str = "0.1.0-4745494";
 const TOL: f64 = 1e-7;
 const PICK_TOL: f64 = 1e-6; // 10 * ε per contract
 
