@@ -15,7 +15,7 @@ use brep_protocol::{
 };
 
 use occt_bnd::{BndBox, brep_bnd_lib};
-use occt_bop::interference::{boundary_normals, solid_interference};
+use occt_bop::interference::{betti_numbers, boundary_normals, section_area, solid_interference};
 use occt_bop::{Common, Cut, Defeaturing, Fuse, SectionApi, SplitterApi};
 use occt_brepbuilder::{MakeEdge, MakeFace, MakeSolid, MakeVertex, MakeWire};
 use occt_brepbuilder2::brep_lib::curves::build_curve3d;
@@ -60,7 +60,7 @@ use occt_topo::brep::tool as bt;
 use occt_topo::top_exp;
 use occt_topo::{Builder, Edge, Explorer, Face, Orientation, Shape, ShapeEnum, Shell, State, Wire};
 
-const KERNEL_VERSION: &str = "0.1.0-4745494";
+const KERNEL_VERSION: &str = "0.1.0-9e779b6";
 const TOL: f64 = 1e-7;
 const PICK_TOL: f64 = 1e-6; // 10 * ε per contract
 
@@ -860,7 +860,9 @@ impl Kernel for OcctRs {
             "inertia",
             "distance",
             "interference",
+            "betti",
             "section",
+            "section_area",
             "project",
             "bounding_box",
             "split",
@@ -1145,7 +1147,9 @@ impl Kernel for OcctRs {
         let mut out = Vec::with_capacity(points.len());
         for &p in points {
             let v = MakeVertex::new(&pnt(p)).into_shape();
-            let d = DistShapeShape::new(&v, s, ExtFlag::Min, ExtAlgo::Grad, 1).map_err(fail)?;
+            let d =
+                DistShapeShape::with_solid_tolerance(&v, s, TOL, ExtFlag::Min, ExtAlgo::Grad, 1)
+                    .map_err(fail)?;
             if !d.is_done() || d.nb_solution() < 1 {
                 return Err(Refusal::failed("closest failed"));
             }
@@ -1155,11 +1159,20 @@ impl Kernel for OcctRs {
     }
 
     fn distance(&mut self, a: &Shape, b: &Shape) -> Result<f64, Refusal> {
-        let d = DistShapeShape::new(a, b, ExtFlag::Min, ExtAlgo::Grad, 1).map_err(fail)?;
+        let d = DistShapeShape::with_solid_tolerance(a, b, TOL, ExtFlag::Min, ExtAlgo::Grad, 1)
+            .map_err(fail)?;
         if !d.is_done() {
             return Err(Refusal::failed("distance failed"));
         }
         d.value().map_err(fail)
+    }
+
+    fn betti(&mut self, s: &Shape) -> Result<[u64; 3], Refusal> {
+        betti_numbers(s).map_err(fail)
+    }
+
+    fn section_area(&mut self, s: &Shape, origin: Vec3, normal: Vec3) -> Result<f64, Refusal> {
+        section_area(s, pnt(origin), dir(normal)?).map_err(fail)
     }
 
     fn interference(&mut self, a: &Shape, b: &Shape) -> Result<Meeting, Refusal> {

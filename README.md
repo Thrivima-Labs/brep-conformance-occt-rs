@@ -12,13 +12,9 @@ following the suite's
 [adapter rule](https://github.com/springcraft-ai/brep-conformance/blob/main/doc/contract.md#what-an-adapter-may-do).
 Inputs are passed directly to the kernel without adapter-side validation or retries.
 
-The adapter leaves only the following two protocol functions out of `supports()` (refused as `unsupported`):
-
-- `betti`, `section_area`: omitted from `supports()` for this release.
-
-All 60 other protocol functions (including `slab`, `move_faces`, `interference`, `curvature`,
-`raycast`, `fillet_g2`, `fillet_setback`, `fillet_setback_g2`, `fillet_faces`, and `full_round`)
-are wired directly to single native `occt-rs` kernel calls.
+All 62 protocol functions (including `slab`, `move_faces`, `interference`, `betti`, `section_area`,
+`curvature`, `raycast`, `fillet_g2`, `fillet_setback`, `fillet_setback_g2`, `fillet_faces`, and
+`full_round`) are wired directly to single native `occt-rs` kernel calls.
 
 ## Setup
 
