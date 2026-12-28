@@ -58,9 +58,9 @@ use occt_sewing::Sewing;
 use occt_shapeanalysis::shape_analysis::ShapeAnalysisSurface;
 use occt_topo::brep::tool as bt;
 use occt_topo::top_exp;
-use occt_topo::{Builder, Edge, Explorer, Face, Orientation, Shape, ShapeEnum, Shell, State, Wire};
+use occt_topo::{Builder, Edge, Explorer, Face, Orientation, Shape, ShapeEnum, State, Wire};
 
-const KERNEL_VERSION: &str = "0.1.0-9e779b6";
+const KERNEL_VERSION: &str = "0.1.0-9b92162";
 const TOL: f64 = 1e-7;
 const PICK_TOL: f64 = 1e-6; // 10 * ε per contract
 
@@ -212,8 +212,28 @@ fn loop_wire(lp: &[Seg], plane: &SketchPlane) -> Result<Wire, Refusal> {
                     .map_err(fail)?
                     .clone()
             }
-            Seg::Gn { .. } => {
-                return Err(Refusal::unsupported("a gn segment is not supported"));
+            Seg::Gn {
+                a,
+                apex,
+                b,
+                order,
+                w,
+            } => {
+                let c = Arc::new(Curve::Bezier(
+                    BezierCurve::hartmann_gn(
+                        plane.at(*a),
+                        plane.at(*apex),
+                        plane.at(*b),
+                        *order,
+                        *w,
+                    )
+                    .map_err(fail)?,
+                ));
+                MakeEdge::curve(&c)
+                    .map_err(fail)?
+                    .edge()
+                    .map_err(fail)?
+                    .clone()
             }
             Seg::Arc {
                 center,
@@ -428,15 +448,8 @@ fn make_sweep_path(
     let mut pipe = MakePipeShell::new(&spine);
     pipe.set_rotation_minimizing_twist(twist).map_err(fail)?;
     pipe.set_tolerance(TOL, TOL, 1e-6);
-    let prof_wire = loop_wire(
-        one_loop(profile)?,
-        &SketchPlane {
-            o: f.origin,
-            x: f.x,
-            y: f.y,
-        },
-    )?;
-    pipe.add(&prof_wire.into_shape(), false, false)
+    let prof_face = profile_face(profile, f.origin, f.x, f.y)?;
+    pipe.add(&prof_face.into_shape(), false, false)
         .map_err(fail)?;
     pipe.build().map_err(fail)?;
     if !pipe.is_done() || !pipe.make_solid().map_err(fail)? {
@@ -1670,13 +1683,7 @@ impl Kernel for OcctRs {
             ex.next();
         }
         sewing.perform().map_err(fail)?;
-        let sewn = sewing.sewed_shape();
-        let mut shells = Vec::new();
-        let mut sex = Explorer::find(sewn, ShapeEnum::Shell);
-        while sex.more() {
-            shells.push(Shell::from_shape_unchecked(sex.current().clone()));
-            sex.next();
-        }
+        let shells = sewing.sewed_shells().map_err(fail)?;
         if shells.len() != 1 {
             return Err(Refusal::failed(format!(
                 "sewing gave {} shells",
@@ -1763,20 +1770,11 @@ impl Kernel for OcctRs {
         tolerance: f64,
     ) -> Result<Vec<Vec<Vec3>>, Refusal> {
         let n = dir(normal)?;
-        let plane = Arc::new(Surface::Plane(Plane::from_pnt_dir(pnt(origin), n)));
-        let plane_face = MakeFace::surface(&plane, TOL)
-            .map_err(fail)?
-            .face_result()
-            .map_err(fail)?
-            .clone();
-        let mut sec = SectionApi::new(s.clone(), plane_face.into_shape(), false);
-        sec.set_approximation(true);
-        sec.build();
-        if !sec.is_done() {
-            return Err(Refusal::failed("section failed"));
-        }
+        let plane = Plane::from_pnt_dir(pnt(origin), n);
+        let sec_shape = SectionApi::planar_section_boundary(s, &plane, TOL)
+            .ok_or_else(|| Refusal::failed("section failed"))?;
         let mut pieces = Vec::new();
-        let mut ex = Explorer::find(sec.shape(), ShapeEnum::Edge);
+        let mut ex = Explorer::find(&sec_shape, ShapeEnum::Edge);
         while ex.more() {
             let edge = Edge::from_shape_unchecked(ex.current().clone());
             ex.next();

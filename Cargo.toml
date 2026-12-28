@@ -12,27 +12,27 @@ path = "src/main.rs"
 
 [dependencies]
 brep-protocol = "2"
-occt-bnd = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-bop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-brepbuilder = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-brepbuilder2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-brepfill = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-check = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-classify = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-extrema2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-fillet = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-geom = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-gp = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-gprop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-hlr = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-io = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-mesh = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-offset = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-prim = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-projapprox = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-sewing = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-shapeanalysis = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
-occt-topo = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9e779b6895b8eb35c9d972f129321c8e85eb113f" }
+occt-bnd = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-bop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-brepbuilder = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-brepbuilder2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-brepfill = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-check = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-classify = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-extrema2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-fillet = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-geom = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-gp = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-gprop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-hlr = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-io = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-mesh = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-offset = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-prim = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-projapprox = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-sewing = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-shapeanalysis = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
+occt-topo = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9b921627a3e1d47830fe2d401138757fc7fac16f" }
 
 [profile.release]
 debug = 0
